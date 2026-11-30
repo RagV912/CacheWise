@@ -1,50 +1,39 @@
 package com.cachewise.service;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
-import org.springframework.data.redis.connection.DefaultStringRedisConnection;
-import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.connection.lettuce.LettuceConnection;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import io.lettuce.core.codec.ByteArrayCodec;
-import io.lettuce.core.output.ArrayOutput;
-import io.lettuce.core.output.IntegerOutput;
-
 @Service
 public class VectorStoreService {
 
-    private static final String DEFAULT_INDEX
-            = "cachewise-embeddings";
-
+    private static final String DEFAULT_INDEX = "cachewise-embeddings";
     private static final int EMBEDDING_DIMENSIONS = 3072;
+    private static final String VECTOR_FIELD = "embedding";
+    private static final String KEY_PREFIX = "cachewise-vector:";
 
     private final StringRedisTemplate redisTemplate;
 
-    private final Set<String> initializedIndexes
-            = ConcurrentHashMap.newKeySet();
-
     public VectorStoreService(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
-        this.redisTemplate.setExposeConnection(true);
     }
 
-    // Store a vector in the default namespace.
     public Object storeVector(String id, float[] embedding) {
         return storeVector("default", id, embedding);
     }
 
-    // Store a vector in a specific namespace.
     public Object storeVector(
             String namespace,
             String id,
@@ -55,38 +44,23 @@ public class VectorStoreService {
         validateEmbedding(embedding);
 
         String indexName = getIndexName(namespace);
+        String key = getKeyPrefix(indexName) + id;
+        byte[] vectorBlob = serializeEmbedding(embedding);
 
         return redisTemplate.execute(
                 (RedisCallback<Object>) connection -> {
 
-                    LettuceConnection lettuce
-                    = getLettuceConnection(connection);
-
-                    ensureIndexExists(lettuce, indexName);
-
-                    List<byte[]> arguments = new ArrayList<>();
-
-                    arguments.add(bytes(indexName));
-                    arguments.add(bytes(id));
-                    arguments.add(bytes("VALUES"));
-                    arguments.add(bytes(
-                            String.valueOf(embedding.length)
-                    ));
-
-                    for (float value : embedding) {
-                        arguments.add(bytes(Float.toString(value)));
-                    }
-
-                    return lettuce.execute(
-                            "VECTOR.ADD",
-                            new IntegerOutput<>(ByteArrayCodec.INSTANCE),
-                            arguments.toArray(new byte[0][])
+                    Boolean stored = connection.hashCommands().hSet(
+                            bytes(key),
+                            bytes(VECTOR_FIELD),
+                            vectorBlob
                     );
+
+                    return Boolean.TRUE.equals(stored);
                 }
         );
     }
 
-    // Search the default namespace.
     public List<Map<String, Object>> searchSimilar(
             float[] embedding,
             int topK) {
@@ -94,7 +68,6 @@ public class VectorStoreService {
         return searchSimilar("default", embedding, topK);
     }
 
-    // Search only within the requested namespace.
     public List<Map<String, Object>> searchSimilar(
             String namespace,
             float[] embedding,
@@ -109,57 +82,71 @@ public class VectorStoreService {
             );
         }
 
-        String indexName = getIndexName(namespace);
+        String keyPrefix = getKeyPrefix(getIndexName(namespace));
+        byte[] pattern = bytes(keyPrefix + "*");
 
         return redisTemplate.execute(
                 (RedisCallback<List<Map<String, Object>>>) connection -> {
 
-                    LettuceConnection lettuce
-                    = getLettuceConnection(connection);
-
-                    ensureIndexExists(lettuce, indexName);
-
-                    List<byte[]> arguments = new ArrayList<>();
-
-                    arguments.add(bytes(indexName));
-                    arguments.add(bytes("TOPK"));
-                    arguments.add(bytes(String.valueOf(topK)));
-                    arguments.add(bytes("VALUES"));
-                    arguments.add(bytes(
-                            String.valueOf(embedding.length)
-                    ));
-
-                    for (float value : embedding) {
-                        arguments.add(bytes(Float.toString(value)));
-                    }
-
-                    Object response = lettuce.execute(
-                            "VECTOR.QUERY",
-                            new ArrayOutput<>(ByteArrayCodec.INSTANCE),
-                            arguments.toArray(new byte[0][])
-                    );
+                    Set<byte[]> keys
+                    = connection.keyCommands().keys(pattern);
 
                     List<Map<String, Object>> results
                     = new ArrayList<>();
 
-                    if (!(response instanceof List<?> rawResults)) {
+                    if (keys == null || keys.isEmpty()) {
                         return results;
                     }
 
-                    for (Object item : rawResults) {
+                    for (byte[] keyBytes : keys) {
 
-                        if (!(item instanceof List<?> pair)
-                        || pair.size() < 2) {
+                        byte[] storedEmbedding
+                        = connection.hashCommands().hGet(
+                                keyBytes,
+                                bytes(VECTOR_FIELD)
+                        );
+
+                        if (storedEmbedding == null) {
                             continue;
                         }
 
-                        String id = toText(pair.get(0));
-                        double score = toDouble(pair.get(1));
+                        float[] candidate
+                        = deserializeEmbedding(storedEmbedding);
+
+                        if (candidate == null) {
+                            continue;
+                        }
+
+                        double similarity
+                        = cosineSimilarity(embedding, candidate);
+
+                        String documentKey
+                        = new String(
+                                keyBytes,
+                                StandardCharsets.UTF_8
+                        );
+
+                        String id = documentKey.substring(
+                                keyPrefix.length()
+                        );
 
                         results.add(Map.of(
                                 "id", id,
-                                "score", score
+                                "score", similarity
                         ));
+                    }
+
+                    results.sort(
+                            Comparator.comparingDouble(
+                                    result -> -((Number) result.get("score"))
+                                            .doubleValue()
+                            )
+                    );
+
+                    if (results.size() > topK) {
+                        return new ArrayList<>(
+                                results.subList(0, topK)
+                        );
                     }
 
                     return results;
@@ -167,33 +154,29 @@ public class VectorStoreService {
         );
     }
 
-    // Create the namespace-specific index if it does not exist.
-    private void ensureIndexExists(
-            LettuceConnection connection,
-            String indexName) {
-        if (initializedIndexes.contains(indexName)) {
-            return;
+    private double cosineSimilarity(float[] first, float[] second) {
+
+        double dotProduct = 0.0;
+        double firstNorm = 0.0;
+        double secondNorm = 0.0;
+
+        for (int i = 0; i < first.length; i++) {
+
+            dotProduct += (double) first[i] * second[i];
+
+            firstNorm += (double) first[i] * first[i];
+
+            secondNorm += (double) second[i] * second[i];
         }
 
-        List<byte[]> arguments = List.of(
-                bytes(indexName),
-                bytes("DIM"),
-                bytes(String.valueOf(EMBEDDING_DIMENSIONS)),
-                bytes("METRIC"),
-                bytes("COSINE"),
-                bytes("EXISTSOK")
-        );
+        if (firstNorm == 0.0 || secondNorm == 0.0) {
+            return 0.0;
+        }
 
-        connection.execute(
-                "VECTOR.CREATE",
-                new IntegerOutput<>(ByteArrayCodec.INSTANCE),
-                arguments.toArray(new byte[0][])
-        );
-
-        initializedIndexes.add(indexName);
+        return dotProduct
+                / (Math.sqrt(firstNorm) * Math.sqrt(secondNorm));
     }
 
-    // Generate a safe, deterministic index name.
     private String getIndexName(String namespace) {
 
         if ("default".equals(namespace)) {
@@ -219,6 +202,43 @@ public class VectorStoreService {
         }
     }
 
+    private String getKeyPrefix(String indexName) {
+        return KEY_PREFIX + indexName + ":";
+    }
+
+    private byte[] serializeEmbedding(float[] embedding) {
+
+        ByteBuffer buffer = ByteBuffer
+                .allocate(embedding.length * Float.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN);
+
+        for (float value : embedding) {
+            buffer.putFloat(value);
+        }
+
+        return buffer.array();
+    }
+
+    private float[] deserializeEmbedding(byte[] data) {
+
+        if (data == null
+                || data.length != EMBEDDING_DIMENSIONS * Float.BYTES) {
+            return null;
+        }
+
+        ByteBuffer buffer = ByteBuffer
+                .wrap(data)
+                .order(ByteOrder.LITTLE_ENDIAN);
+
+        float[] embedding = new float[EMBEDDING_DIMENSIONS];
+
+        for (int i = 0; i < embedding.length; i++) {
+            embedding[i] = buffer.getFloat();
+        }
+
+        return embedding;
+    }
+
     private void validateNamespace(String namespace) {
 
         if (namespace == null
@@ -226,7 +246,7 @@ public class VectorStoreService {
                 || namespace.length() > 180) {
 
             throw new IllegalArgumentException(
-                    "Namespace must contain between 1 and 128 characters"
+                    "Namespace must contain between 1 and 180 characters"
             );
         }
     }
@@ -249,42 +269,6 @@ public class VectorStoreService {
                     "Expected an embedding with 3072 dimensions"
             );
         }
-    }
-
-    private LettuceConnection getLettuceConnection(
-            RedisConnection connection) {
-
-        RedisConnection actualConnection = connection;
-
-        if (connection instanceof DefaultStringRedisConnection stringConnection) {
-            actualConnection = stringConnection.getDelegate();
-        }
-
-        if (!(actualConnection instanceof LettuceConnection lettuceConnection)) {
-            throw new IllegalStateException(
-                    "Unable to access the underlying Lettuce connection"
-            );
-        }
-
-        return lettuceConnection;
-    }
-
-    private String toText(Object value) {
-
-        if (value instanceof byte[] bytes) {
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
-
-        return String.valueOf(value);
-    }
-
-    private double toDouble(Object value) {
-
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-
-        return Double.parseDouble(toText(value));
     }
 
     private byte[] bytes(String value) {
