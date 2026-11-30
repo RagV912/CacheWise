@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bot, Check,
   ChevronRight, Clock3, Database, History, LayoutDashboard,
-  LoaderCircle, MessageSquare, Plus, RefreshCw, Send, Server, Sparkles,
+  LoaderCircle, LogOut, MessageSquare, Plus, RefreshCw, Send, Server, Sparkles,
   Zap,
 } from 'lucide-react'
 import './App.css'
@@ -48,6 +48,11 @@ type HistoryItem = {
 }
 
 const DEFAULT_NAMESPACE = 'project-alpha'
+const TOKEN_KEY = 'cachewise_access_token'
+
+function getStoredToken() {
+  return sessionStorage.getItem(TOKEN_KEY)
+}
 
 function formatNumber(value: number | null | undefined) {
   return new Intl.NumberFormat('en-US').format(value ?? 0)
@@ -64,6 +69,7 @@ function formatDate(value: string) {
 }
 
 function App() {
+  const [token, setToken] = useState<string | null>(() => getStoredToken())
   const [page, setPage] = useState<Page>('overview')
   const [namespace, setNamespace] = useState(DEFAULT_NAMESPACE)
   const [analytics, setAnalytics] = useState<Analytics | null>(null)
@@ -75,13 +81,47 @@ function App() {
   const [result, setResult] = useState<QueryResult | null>(null)
   const [lastDuration, setLastDuration] = useState<number | null>(null)
 
+  const apiFetch = useCallback(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    const response = await fetch(input, { ...init, headers })
+    if (response.status === 401) {
+      sessionStorage.removeItem(TOKEN_KEY)
+      setToken(null)
+      throw new Error('Your session has expired. Please sign in again.')
+    }
+    return response
+  }, [token])
+
+  const handleLogin = async (username: string, password: string) => {
+    const response = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    })
+    const data = await response.json() as { token?: string; message?: string }
+    if (!response.ok || !data.token) throw new Error(data.message || 'Sign-in failed. Check your credentials.')
+    sessionStorage.setItem(TOKEN_KEY, data.token)
+    setToken(data.token)
+    setApiError('')
+  }
+
+  const handleLogout = () => {
+    sessionStorage.removeItem(TOKEN_KEY)
+    setToken(null)
+    setAnalytics(null)
+    setHistory([])
+    setResult(null)
+    setPage('overview')
+  }
+
   const loadDashboard = useCallback(async () => {
     setLoadingDashboard(true)
     setApiError('')
     try {
       const [analyticsResponse, historyResponse] = await Promise.all([
-        fetch(`/api/v1/analytics?namespace=${encodeURIComponent(namespace)}`),
-        fetch(`/api/v1/history?namespace=${encodeURIComponent(namespace)}`),
+        apiFetch(`/api/v1/analytics?namespace=${encodeURIComponent(namespace)}`),
+        apiFetch(`/api/v1/history?namespace=${encodeURIComponent(namespace)}`),
       ])
       if (!analyticsResponse.ok) throw new Error(`Analytics API returned ${analyticsResponse.status}`)
       if (!historyResponse.ok) throw new Error(`History API returned ${historyResponse.status}`)
@@ -94,11 +134,11 @@ function App() {
     } finally {
       setLoadingDashboard(false)
     }
-  }, [namespace])
+  }, [apiFetch, namespace])
 
   useEffect(() => {
-    void loadDashboard()
-  }, [loadDashboard])
+    if (token) void loadDashboard()
+  }, [loadDashboard, token])
 
   const submitQuery = async () => {
     if (!prompt.trim() || submitting) return
@@ -107,7 +147,7 @@ function App() {
     setApiError('')
     const started = performance.now()
     try {
-      const response = await fetch('/api/v1/query', {
+      const response = await apiFetch('/api/v1/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: prompt.trim(), namespace }),
@@ -133,6 +173,8 @@ function App() {
     playground: 'AI Playground',
     history: 'Query History',
   })[page], [page])
+
+  if (!token) return <LoginScreen onLogin={handleLogin} />
 
   return (
     <div className="app-shell">
@@ -176,6 +218,7 @@ function App() {
             <button className="icon-button" onClick={() => void loadDashboard()} title="Refresh data" disabled={loadingDashboard}>
               {loadingDashboard ? <LoaderCircle className="spin" size={18} /> : <RefreshCw size={18} />}
             </button>
+            <button className="logout-button" onClick={handleLogout} title="Sign out"><LogOut size={15} /> Sign out</button>
             <div className="avatar">CW</div>
           </div>
         </header>
@@ -211,6 +254,45 @@ function App() {
         </div>
       </main>
     </div>
+  )
+}
+
+function LoginScreen({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (submitting) return
+    setSubmitting(true)
+    setError('')
+    try {
+      await onLogin(username.trim(), password)
+    } catch (loginError) {
+      setError(loginError instanceof Error ? loginError.message : 'Unable to sign in')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <main className="login-screen">
+      <form className="login-card" onSubmit={(event) => void submit(event)}>
+        <div className="login-brand-mark"><Zap size={23} fill="currentColor" /></div>
+        <div className="login-eyebrow">CACHEWISE CAPSTONE</div>
+        <h1>Welcome back</h1>
+        <p>Sign in to access your semantic cache workspace.</p>
+        {error && <div className="login-error" role="alert">{error}</div>}
+        <label htmlFor="login-username">USERNAME</label>
+        <input id="login-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={80} />
+        <label htmlFor="login-password">PASSWORD</label>
+        <input id="login-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={200} />
+        <button className="login-submit" type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'}</button>
+        <span className="login-footnote">Your session is protected with a signed access token.</span>
+      </form>
+    </main>
   )
 }
 
