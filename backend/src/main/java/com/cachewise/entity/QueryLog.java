@@ -21,6 +21,10 @@ public class QueryLog {
     @Column(nullable = false, length = 128)
     private String namespace;
 
+    // Nullable during migration so existing records can be attributed safely at startup.
+    @Column(name = "owner_username", length = 50)
+    private String ownerUsername;
+
     @Column(nullable = false, length = 2000)
     private String prompt;
 
@@ -67,6 +71,11 @@ public class QueryLog {
     public void setNamespace(String namespace) {
         this.namespace = namespace;
     }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getOwnerUsername() { return ownerUsername; }
+
+    public void setOwnerUsername(String ownerUsername) { this.ownerUsername = ownerUsername; }
 
     public String getPrompt() {
         return prompt;

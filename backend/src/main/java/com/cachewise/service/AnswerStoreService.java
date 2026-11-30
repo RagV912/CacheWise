@@ -95,7 +95,7 @@ public class AnswerStoreService {
 
         if (namespace == null
                 || namespace.isBlank()
-                || namespace.length() > 128) {
+                || namespace.length() > 180) {
 
             throw new IllegalArgumentException(
                     "Namespace must contain between 1 and 128 characters"

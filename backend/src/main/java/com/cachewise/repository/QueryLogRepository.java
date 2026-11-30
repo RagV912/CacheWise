@@ -3,6 +3,7 @@ package com.cachewise.repository;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -10,39 +11,40 @@ import com.cachewise.entity.QueryLog;
 
 public interface QueryLogRepository extends JpaRepository<QueryLog, Long> {
 
-    long countByNamespace(String namespace);
+    long countByOwnerUsernameAndNamespace(String ownerUsername, String namespace);
 
-    long countByNamespaceAndCacheStatus(
-            String namespace,
-            String cacheStatus
-    );
+    long countByOwnerUsernameAndNamespaceAndCacheStatus(
+            String ownerUsername, String namespace, String cacheStatus);
 
-    long countByNamespaceAndModelCalled(
-            String namespace,
-            boolean modelCalled
-    );
+    long countByOwnerUsernameAndNamespaceAndModelCalled(
+            String ownerUsername, String namespace, boolean modelCalled);
 
-    List<QueryLog> findTop50ByNamespaceOrderByCreatedAtDesc(
-            String namespace
-    );
+    List<QueryLog> findTop50ByOwnerUsernameAndNamespaceOrderByCreatedAtDesc(
+            String ownerUsername, String namespace);
 
     @Query("""
             SELECT AVG(q.latencyMs)
             FROM QueryLog q
-            WHERE q.namespace = :namespace
-            AND q.cacheStatus = :status
+            WHERE q.ownerUsername = :owner
+              AND q.namespace = :namespace
+              AND q.cacheStatus = :status
             """)
     Double findAverageLatency(
+            @Param("owner") String owner,
             @Param("namespace") String namespace,
-            @Param("status") String status
-    );
+            @Param("status") String status);
 
     @Query("""
             SELECT AVG(q.latencyMs)
             FROM QueryLog q
-            WHERE q.namespace = :namespace
+            WHERE q.ownerUsername = :owner
+              AND q.namespace = :namespace
             """)
     Double findOverallAverageLatency(
-            @Param("namespace") String namespace
-    );
+            @Param("owner") String owner,
+            @Param("namespace") String namespace);
+
+    @Modifying
+    @Query("UPDATE QueryLog q SET q.ownerUsername = :owner WHERE q.ownerUsername IS NULL")
+    int attributeLegacyRowsTo(@Param("owner") String owner);
 }

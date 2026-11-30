@@ -45,12 +45,18 @@ public class CacheEngineService {
     }
 
     public Map<String, Object> processQuery(String query) {
-        return processQuery("default", query);
+        return processQuery("legacy", "default", query, "default");
+    }
+
+    public Map<String, Object> processQuery(String ownerUsername, String namespace, String query) {
+        return processQuery(ownerUsername, namespace, query, ownerUsername + ":" + namespace);
     }
 
     public Map<String, Object> processQuery(
+            String ownerUsername,
             String namespace,
-            String query) {
+            String query,
+            String cacheNamespace) {
 
         long startTime = System.nanoTime();
 
@@ -73,7 +79,7 @@ public class CacheEngineService {
 
         // 2. Search within the requested namespace.
         List<Map<String, Object>> matches
-                = vectorStoreService.searchSimilar(namespace, embedding, 5);
+                = vectorStoreService.searchSimilar(cacheNamespace, embedding, 5);
 
         // 3. Check for a cache HIT.
         for (Map<String, Object> match : matches) {
@@ -88,13 +94,14 @@ public class CacheEngineService {
             }
 
             String cachedAnswer
-                    = answerStoreService.getAnswer(namespace, vectorId);
+                    = answerStoreService.getAnswer(cacheNamespace, vectorId);
 
             if (cachedAnswer != null && !cachedAnswer.isBlank()) {
 
                 long latency = getLatency(startTime);
 
                 saveQueryLog(
+                        ownerUsername,
                         namespace,
                         query,
                         cachedAnswer,
@@ -134,13 +141,13 @@ public class CacheEngineService {
 
         // 6. Store vector and answer.
         vectorStoreService.storeVector(
-                namespace,
+                cacheNamespace,
                 cacheId,
                 embedding
         );
 
         answerStoreService.storeAnswer(
-                namespace,
+                cacheNamespace,
                 cacheId,
                 generatedAnswer
         );
@@ -149,6 +156,7 @@ public class CacheEngineService {
 
         // 7. Record MISS and actual provider token usage.
         saveQueryLog(
+                ownerUsername,
                 namespace,
                 query,
                 generatedAnswer,
@@ -174,6 +182,7 @@ public class CacheEngineService {
     }
 
     private void saveQueryLog(
+            String ownerUsername,
             String namespace,
             String prompt,
             String answer,
@@ -188,6 +197,7 @@ public class CacheEngineService {
 
         QueryLog log = new QueryLog();
 
+        log.setOwnerUsername(ownerUsername);
         log.setNamespace(namespace);
         log.setPrompt(prompt);
         log.setAnswer(answer);

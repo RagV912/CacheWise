@@ -99,8 +99,21 @@ function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     })
-    const data = await response.json() as { token?: string; message?: string }
-    if (!response.ok || !data.token) throw new Error(data.message || 'Sign-in failed. Check your credentials.')
+    const data = await response.json() as { token?: string; message?: string; detail?: string; fieldErrors?: Record<string, string> }
+    if (!response.ok || !data.token) throw new Error(data.detail || data.message || Object.values(data.fieldErrors || {})[0] || 'Sign-in failed. Check your credentials.')
+    sessionStorage.setItem(TOKEN_KEY, data.token)
+    setToken(data.token)
+    setApiError('')
+  }
+
+  const handleRegister = async (fullName: string, username: string, email: string, password: string, confirmPassword: string) => {
+    const response = await fetch('/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName, username, email, password, confirmPassword }),
+    })
+    const data = await response.json() as { token?: string; detail?: string; message?: string; fieldErrors?: Record<string, string> }
+    if (!response.ok || !data.token) throw new Error(data.detail || data.message || Object.values(data.fieldErrors || {})[0] || 'Account creation failed.')
     sessionStorage.setItem(TOKEN_KEY, data.token)
     setToken(data.token)
     setApiError('')
@@ -174,7 +187,7 @@ function App() {
     history: 'Query History',
   })[page], [page])
 
-  if (!token) return <LoginScreen onLogin={handleLogin} />
+  if (!token) return <LoginScreen onLogin={handleLogin} onRegister={handleRegister} />
 
   return (
     <div className="app-shell">
@@ -257,9 +270,16 @@ function App() {
   )
 }
 
-function LoginScreen({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
+function LoginScreen({ onLogin, onRegister }: {
+  onLogin: (username: string, password: string) => Promise<void>
+  onRegister: (fullName: string, username: string, email: string, password: string, confirmPassword: string) => Promise<void>
+}) {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [fullName, setFullName] = useState('')
   const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -269,9 +289,14 @@ function LoginScreen({ onLogin }: { onLogin: (username: string, password: string
     setSubmitting(true)
     setError('')
     try {
-      await onLogin(username.trim(), password)
-    } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : 'Unable to sign in')
+      if (mode === 'register') {
+        if (password !== confirmPassword) throw new Error('Passwords do not match.')
+        await onRegister(fullName.trim(), username.trim(), email.trim(), password, confirmPassword)
+      } else {
+        await onLogin(username.trim(), password)
+      }
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : 'Unable to continue')
     } finally {
       setSubmitting(false)
     }
@@ -282,15 +307,31 @@ function LoginScreen({ onLogin }: { onLogin: (username: string, password: string
       <form className="login-card" onSubmit={(event) => void submit(event)}>
         <div className="login-brand-mark"><Zap size={23} fill="currentColor" /></div>
         <div className="login-eyebrow">CACHEWISE CAPSTONE</div>
-        <h1>Welcome back</h1>
-        <p>Sign in to access your semantic cache workspace.</p>
+        <h1>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
+        <p>{mode === 'login' ? 'Sign in to access your semantic cache workspace.' : 'Create a private workspace for your semantic cache queries.'}</p>
         {error && <div className="login-error" role="alert">{error}</div>}
-        <label htmlFor="login-username">USERNAME</label>
-        <input id="login-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={80} />
+        {mode === 'register' && <>
+          <label htmlFor="register-fullname">FULL NAME</label>
+          <input id="register-fullname" autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} required minLength={2} maxLength={100} />
+        </>}
+        <label htmlFor="login-username">{mode === 'login' ? 'USERNAME OR EMAIL' : 'USERNAME'}</label>
+        <input id="login-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required minLength={mode === 'register' ? 3 : undefined} maxLength={mode === 'register' ? 50 : 150} />
+        {mode === 'register' && <>
+          <label htmlFor="register-email">EMAIL ADDRESS</label>
+          <input id="register-email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={150} />
+        </>}
         <label htmlFor="login-password">PASSWORD</label>
-        <input id="login-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={200} />
-        <button className="login-submit" type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'}</button>
-        <span className="login-footnote">Your session is protected with a signed access token.</span>
+        <input id="login-password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={mode === 'register' ? 8 : undefined} maxLength={72} />
+        {mode === 'register' && <>
+          <label htmlFor="register-confirm-password">CONFIRM PASSWORD</label>
+          <input id="register-confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required maxLength={72} />
+          <span className="login-footnote">Use at least 8 characters with uppercase, lowercase, a number and a special character.</span>
+        </>}
+        <button className="login-submit" type="submit" disabled={submitting}>{submitting ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
+        <button className="auth-mode-toggle" type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError('') }}>
+          {mode === 'login' ? "Don't have an account? Create one" : 'Already have an account? Sign in'}
+        </button>
+        {mode === 'login' && <span className="login-footnote">Your session is protected with a signed access token.</span>}
       </form>
     </main>
   )
