@@ -1,0 +1,18 @@
+.env
+.env.*
+!.env.example
+# CacheWise release exclusions
+.env
+.env.*
+!.env.example
+!.env.docker.example
+**/target/
+**/node_modules/
+**/dist/
+**/dist-ssr/
+.idea/
+.vscode/
+*.iml
+*.log
+.DS_Store
+Thumbs.db
