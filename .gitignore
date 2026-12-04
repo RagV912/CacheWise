@@ -16,3 +16,15 @@
 *.log
 .DS_Store
 Thumbs.db
+
+# Local secrets
+.env
+.env.*
+!.env.example
+!.env.docker.example
+
+# Local secrets
+.env
+.env.*
+!.env.example
+!.env.docker.example
