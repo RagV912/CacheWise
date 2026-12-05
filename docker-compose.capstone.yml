@@ -26,40 +26,6 @@ services:
       timeout: 5s
       retries: 15
 
-  auth-service:
-    build:
-      context: ./auth-service
-    container_name: cachewise-auth-service
-    restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
-    environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/cachewise_db?useSSL=false&allowPublicKeyRetrieval=true
-      SPRING_DATASOURCE_USERNAME: root
-      DB_PASSWORD: ${DB_PASSWORD}
-      CACHEWISE_JWT_SECRET: ${CACHEWISE_JWT_SECRET}
-      CACHEWISE_JWT_EXPIRATION_MS: ${CACHEWISE_JWT_EXPIRATION_MS:-3600000}
-    ports:
-      - "8081:8081"
-
-  analytics-service:
-    build:
-      context: ./analytics-service
-    container_name: cachewise-analytics-service
-    restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
-    environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/cachewise_db?useSSL=false&allowPublicKeyRetrieval=true
-      SPRING_DATASOURCE_USERNAME: root
-      DB_PASSWORD: ${DB_PASSWORD}
-      CACHEWISE_JWT_SECRET: ${CACHEWISE_JWT_SECRET}
-      CACHEWISE_INTERNAL_SERVICE_KEY: ${CACHEWISE_INTERNAL_SERVICE_KEY}
-    ports:
-      - "8082:8082"
-
   backend:
     build:
       context: ./backend
@@ -70,8 +36,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      analytics-service:
-        condition: service_started
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/cachewise_db?useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: root
@@ -84,8 +48,6 @@ services:
       CACHEWISE_AUTH_PASSWORD: ${CACHEWISE_AUTH_PASSWORD}
       CACHEWISE_JWT_SECRET: ${CACHEWISE_JWT_SECRET}
       CACHEWISE_JWT_EXPIRATION_MS: ${CACHEWISE_JWT_EXPIRATION_MS:-3600000}
-      ANALYTICS_SERVICE_URL: http://analytics-service:8082
-      CACHEWISE_INTERNAL_SERVICE_KEY: ${CACHEWISE_INTERNAL_SERVICE_KEY}
     ports:
       - "8080:8080"
 
@@ -96,8 +58,6 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
-      - auth-service
-      - analytics-service
     ports:
       - "3000:80"
 

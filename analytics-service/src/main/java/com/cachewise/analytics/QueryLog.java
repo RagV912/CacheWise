@@ -1,10 +1,11 @@
 package com.cachewise.analytics;
 import java.time.LocalDateTime;
 import jakarta.persistence.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 @Entity @Table(name="query_logs") public class QueryLog {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) private Long id;
  @Column(nullable=false,length=128) private String namespace;
- @Column(name="owner_username",length=50) private String ownerUsername;
+ @JsonIgnore @Column(name="owner_username",length=50) private String ownerUsername;
  @Column(nullable=false,length=2000) private String prompt;
  @Column(columnDefinition="TEXT") private String answer;
  @Column(nullable=false,length=20) private String cacheStatus;
