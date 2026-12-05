@@ -39,20 +39,24 @@ Instead of relying only on exact prompt matching, CacheWise uses vector embeddin
 
 ```mermaid
 flowchart TD
-    A[React Frontend] --> B[Spring Boot REST API]
-    B --> C[JWT Authentication]
-    C --> D[Cache Engine]
-    D --> E[Embedding Service]
-    E --> F[Gemini Embeddings]
-    D --> G[Redis Vector Storage]
-    D --> H{Similar Query Found?}
-    H -->|Yes - HIT| I[Return Cached Answer]
-    H -->|No - MISS| J[AI Provider Manager]
-    J --> K[Gemini / Groq]
-    K --> L[Store Answer and Vector]
-    L --> M[MySQL Query History]
-    I --> A
-    K --> A
+    A[React Frontend] --> B[Auth Service :8081]
+    A --> C[Core Cache Service :8080]
+    A --> D[Analytics Service :8082]
+    B -->|JWT| C
+    B -->|JWT| D
+    C --> E[Cache Engine]
+    E --> F[Embedding Service]
+    F --> G[Gemini Embeddings]
+    E --> H[Redis Vector Storage]
+    E --> I{Similar Query Found?}
+    I -->|Yes - HIT| J[Return Cached Answer]
+    I -->|No - MISS| K[AI Provider Manager]
+    K --> L[Gemini / Groq]
+    L --> M[Store Answer and Vector]
+    E -->|REST internal key| D
+    D --> N[MySQL Query History and Metrics]
+    J --> A
+    L --> A
 ```
 
 ## How Semantic Caching Works
@@ -130,6 +134,7 @@ Configure your own values in `.env`:
 - `CACHEWISE_AUTH_EMAIL`
 - `CACHEWISE_AUTH_PASSWORD`
 - `CACHEWISE_JWT_SECRET`
+- `CACHEWISE_INTERNAL_SERVICE_KEY` (same value for Core and Analytics)
 - `CACHEWISE_JWT_EXPIRATION_MS`
 
 The JWT secret must be Base64 encoded and decode to at least 32 bytes.
@@ -147,10 +152,12 @@ docker compose -f docker-compose.capstone.yml up --build
 | Service | Address |
 |---|---|
 | Frontend | http://localhost:3000 |
-| Backend API | http://localhost:8080 |
-| Swagger UI | http://localhost:8080/swagger-ui/index.html |
+| Core Cache API | http://localhost:8080 |
+| Auth Service | http://localhost:8081 |
+| Analytics Service | http://localhost:8082 |
+| Swagger UI (Core) | http://localhost:8080/swagger-ui/index.html |
 
-The database and Redis services are started through Docker Compose.
+The database and Redis services are started through Docker Compose. The React app uses Nginx to route authentication to Auth Service, history/analytics to Analytics Service, and query execution to Core. Core publishes query events to Analytics over an internal-key-protected REST endpoint. All three services currently share the same MySQL database instance; Auth owns user accounts, Analytics owns query-log writes, and Core owns cache execution.
 
 ## Running Tests
 
