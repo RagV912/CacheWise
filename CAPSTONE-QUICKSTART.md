@@ -1,63 +1,73 @@
-# CacheWise Capstone Edition — Quick Start
+# CacheWise Capstone — Quick Start
 
-This snapshot keeps the existing Spring Boot semantic-cache backend and adds a compact React interface with three views: Overview, AI Playground, and Query History.
+CacheWise now runs as three independently deployable Spring Boot services plus the React frontend.
+
+## Services and ports
+
+| Component | Port | Responsibility |
+|---|---:|---|
+| Auth Service | 8081 | Registration, login, JWT issuance |
+| Core/Cache Service | 8080 | Embeddings, Redis semantic cache, AI provider calls |
+| Analytics Service | 8082 | Query ingestion, history, analytics |
+| React + Nginx | 3000 | Frontend and same-origin API routing |
+| MySQL | 3306 | User accounts and query logs |
+| Redis | 6379 | Cache vectors and cached answers |
+
+Auth and Analytics use the existing MySQL database and existing tables. The Core service sends query-log events to Analytics over an internal REST endpoint protected by `CACHEWISE_INTERNAL_SERVICE_KEY`. User-facing Analytics endpoints validate the same JWT signing secret issued by Auth.
 
 ## Requirements
 
-- Java 21
-- MySQL 8
-- Redis (the configured Upstash Redis URL is supported)
-- Node.js and npm
-- API credentials for Gemini embeddings and at least one chat provider
+- Docker Desktop with Docker Compose
+- Gemini API key for embeddings
+- At least one configured chat provider (Gemini or Groq)
 
 ## 1. Configure environment
 
-From the project root, copy `.env.example` to `.env` and enter your own credentials.
-
-The backend imports the root `.env` when launched from the `backend` directory. Do not commit `.env` or share its contents.
-
-## 2. Start the backend
-
-Open a terminal:
+From the repository root:
 
 ```powershell
-cd backend
-.\mvnw.cmd spring-boot:run
+Copy-Item .env.docker.example .env
 ```
 
-The API runs at `http://localhost:8080`.
+Set your own values in `.env`. Generate a Base64 JWT secret containing at least 32 random bytes and a separate long random internal service key. Do not commit or share `.env`.
 
-## 3. Start the frontend
+Required values:
+- `DB_PASSWORD`
+- `GEMINI_API_KEY`
+- `GROQ_API_KEY` (optional if Gemini chat is available)
+- `CACHEWISE_AUTH_PASSWORD`
+- `CACHEWISE_JWT_SECRET`
+- `CACHEWISE_INTERNAL_SERVICE_KEY`
 
-Open a second terminal from the project root:
+## 2. Build and start all services
 
 ```powershell
-cd frontend
-npm ci
-npm run dev
+docker compose -f docker-compose.capstone.yml up --build
 ```
 
-Open the Vite URL printed in the terminal (normally `http://localhost:5173`).
+First build can take several minutes while Maven dependencies are downloaded.
 
-The Vite development server proxies `/api/*` requests to `http://localhost:8080`, so no separate frontend CORS configuration is required for local development.
+## 3. Open CacheWise
 
-## 4. Demo flow
+- Frontend: http://localhost:3000
+- Auth API: http://localhost:8081
+- Core API: http://localhost:8080
+- Analytics API: http://localhost:8082
 
-1. Set the namespace field to `project-alpha`.
-2. Open AI Playground and submit `What is Java programming language?`.
-3. Submit the exact same question again; expect a cache HIT.
-4. Try `Can you explain what Java is as a programming language?`; a semantic HIT depends on the embedding similarity score meeting the configured threshold.
-5. Open Overview and Query History to see records returned by the backend.
+The frontend uses Nginx to route `/api/v1/auth/*` to Auth, `/api/v1/analytics` and `/api/v1/history` to Analytics, and remaining API requests to Core.
 
-## API endpoints used by the UI
+## 4. Verify the service flow
 
-- `POST /api/v1/query` — body: `{ "query": "...", "namespace": "project-alpha" }`
-- `GET /api/v1/analytics?namespace=project-alpha`
-- `GET /api/v1/history?namespace=project-alpha`
+1. Register a user or sign in.
+2. Submit a new prompt in AI Playground; expect a cache MISS.
+3. Submit the exact same prompt again; expect a cache HIT.
+4. Open Overview and Query History; the data is read from Analytics.
+5. Stop Analytics temporarily and submit a query: the cache response should still return, while Core logs a warning that the analytics event was not stored.
 
-## Scope notes
+## Important implementation notes
 
-- The UI displays live backend responses; it does not seed fake analytics.
-- Token totals in Query History are the provider-reported generation tokens stored by the current backend. Embedding token usage and monetary cost calculation are not currently included.
-- The current backend has no login/JWT layer. This capstone snapshot is intended for a local controlled demonstration, not public multi-user deployment.
-- Redis vector and answer expiration are not coordinated in the current backend. Treat lifecycle hardening as follow-up work before production use.
+- The three Spring Boot applications are independently built and run.
+- Auth issues JWTs. Core validates JWTs using the shared signing secret and its existing user lookup. Analytics independently verifies JWT signatures and expiry.
+- Core-to-Analytics query logging is synchronous REST with a shared internal key. If Analytics is unavailable, query execution is not failed; that event may be missing from history.
+- All services currently share one MySQL database instance. Auth owns `user_accounts`; Analytics owns query-log ingestion and read APIs; Core still retains the JPA mapping for the existing query-log schema during this transition.
+- This is a capstone-scale distributed architecture, not a production-ready deployment. It does not include an API gateway, service discovery, message broker, distributed tracing, or independent database servers.
