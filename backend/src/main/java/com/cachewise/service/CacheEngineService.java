@@ -9,7 +9,8 @@ import org.springframework.stereotype.Service;
 
 import com.cachewise.entity.QueryLog;
 import com.cachewise.provider.ProviderManager;
-import com.cachewise.repository.QueryLogRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class CacheEngineService {
@@ -18,7 +19,8 @@ public class CacheEngineService {
     private final VectorStoreService vectorStoreService;
     private final AnswerStoreService answerStoreService;
     private final ProviderManager providerManager;
-    private final QueryLogRepository queryLogRepository;
+    private static final Logger log = LoggerFactory.getLogger(CacheEngineService.class);
+    private final AnalyticsLogClient analyticsLogClient;
 
     private final double similarityThreshold;
 
@@ -27,14 +29,14 @@ public class CacheEngineService {
             VectorStoreService vectorStoreService,
             AnswerStoreService answerStoreService,
             ProviderManager providerManager,
-            QueryLogRepository queryLogRepository,
+            AnalyticsLogClient analyticsLogClient,
             @Value("${cachewise.cache.similarity-threshold:0.90}") double similarityThreshold) {
 
         this.embeddingService = embeddingService;
         this.vectorStoreService = vectorStoreService;
         this.answerStoreService = answerStoreService;
         this.providerManager = providerManager;
-        this.queryLogRepository = queryLogRepository;
+        this.analyticsLogClient = analyticsLogClient;
         this.similarityThreshold = similarityThreshold;
 
         if (similarityThreshold < 0 || similarityThreshold > 1) {
@@ -195,23 +197,9 @@ public class CacheEngineService {
             Long outputTokens,
             Long totalTokens) {
 
-        QueryLog log = new QueryLog();
-
-        log.setOwnerUsername(ownerUsername);
-        log.setNamespace(namespace);
-        log.setPrompt(prompt);
-        log.setAnswer(answer);
-        log.setCacheStatus(status);
-        log.setSimilarityScore(similarity);
-        log.setLatencyMs(latency);
-        log.setModelCalled(modelCalled);
-        log.setProvider(providerName);
-
-        log.setInputTokens(inputTokens);
-        log.setOutputTokens(outputTokens);
-        log.setTotalTokens(totalTokens);
-
-        queryLogRepository.save(log);
+        analyticsLogClient.publish(new AnalyticsLogClient.QueryLogEvent(
+                ownerUsername, namespace, prompt, answer, status, similarity, latency,
+                modelCalled, providerName, inputTokens, outputTokens, totalTokens));
     }
 
     private long getLatency(long startTime) {
